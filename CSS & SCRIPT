@@ -1,0 +1,641 @@
+<style>
+  .cust-info, .section-customer .section-content { display: flex !important; flex-direction: column !important; }
+  .float-label-control { display: block !important; width: 100% !important; margin-bottom: 12px !important; }
+  .cust-info .row.single_field { display: block !important; width: 100% !important; margin: 0 !important; }
+  .cust-info .row.single_field [class*="col-md-"] { width: 100% !important; max-width: 100% !important; flex: 0 0 100% !important; padding: 0 !important; }
+  .variant-name { display: block !important; visibility: visible !important; font-size: 14px; font-weight: 600; color: #2c3e50; margin: 8px 0; }
+  .img-block.left-img-block, #all-bump-106234-price { display: none !important; }
+</style>
+
+<script>
+var __AB_SESSION_ID = (function () {
+  if (typeof crypto !== "undefined" && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+    var r = (Math.random() * 16) | 0;
+    var v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+})();
+
+var __AB_URL_ORIGINAL = (function () {
+  function limparUrl(url) {
+    if (!url) return "";
+    return url.split("#")[0];
+  }
+
+  function temIdCheckout(url) {
+    return /\/checkout\/\d+/.test(url);
+  }
+
+  var urlAtual = limparUrl(window.location.href);
+
+  try {
+    var nav = performance.getEntriesByType("navigation");
+    if (nav && nav[0] && nav[0].name) {
+      var urlPerf = limparUrl(nav[0].name);
+      if (temIdCheckout(urlPerf)) return urlPerf;
+    }
+  } catch (e) {}
+
+  if (temIdCheckout(urlAtual)) return urlAtual;
+
+  try {
+    var ref = limparUrl(document.referrer);
+    if (ref && temIdCheckout(ref)) return ref;
+  } catch (e) {}
+
+  return urlAtual;
+})();
+
+(function () {
+  "use strict";
+
+  var CONFIG = {
+    SHOP_ID: "nome da loja",
+    DELAY_INATIVIDADE: 300000,
+    MIN_DIGITOS_TEL: 5,
+    MODO: "webhook",
+    WEBHOOK_IMEDIATO:
+      "https://n8n.com/incoming/abandonos-cartpanda-imediato",
+    WEBHOOK_PENDENTE:
+      "https://n8n.com/incoming/abandonos-cartpanda-pendente",
+  };
+
+  var state = {
+    ultimoEnvioPendente: "",
+    ultimoEnvioImediato: "",
+    dadosPendentes: false,
+    timeoutInatividade: null,
+    camposHookados: {},
+    pendenteEnviado: false,
+    camposJaOrdenados: false,
+  };
+
+  var isMobile =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+      navigator.userAgent
+    );
+
+  var cliente = {
+    shop_id: CONFIG.SHOP_ID,
+    session_id: __AB_SESSION_ID,
+    ddi: "",
+    celular: "",
+    email: "",
+    nome: "",
+    produto_nome: "",
+    sku: "",
+    url_origem: __AB_URL_ORIGINAL,
+  };
+
+  var DEBUG = true;
+  function log(msg, dados) {
+    if (!DEBUG) return;
+    var ts = new Date().toLocaleTimeString();
+    console.log("[AB " + ts + "] " + msg);
+    if (dados) console.log(dados);
+  }
+
+  function reordenarCampos() {
+    if (state.camposJaOrdenados) return;
+    if (document.activeElement && document.activeElement.tagName === "INPUT")
+      return;
+
+    var blocos = Array.prototype.slice.call(
+      document.querySelectorAll(".cust-info > .row")
+    );
+    if (blocos.length < 2) return;
+
+    var dTel = null;
+    var dMail = null;
+    var dNome = null;
+
+    blocos.forEach(function (b) {
+      var html = b.innerHTML.toLowerCase();
+      var text = b.innerText.toLowerCase();
+      if (
+        html.indexOf("phone") !== -1 ||
+        text.indexOf("phone") !== -1 ||
+        text.indexOf("celular") !== -1 ||
+        text.indexOf("telefone") !== -1
+      ) {
+        dTel = b;
+      } else if (
+        html.indexOf("email") !== -1 ||
+        text.indexOf("email") !== -1
+      ) {
+        dMail = b;
+      } else if (
+        html.indexOf("name") !== -1 ||
+        text.indexOf("nome") !== -1
+      ) {
+        dNome = b;
+      }
+    });
+
+    if (dTel && dMail && dNome) {
+      var container = dTel.parentNode;
+      container.prepend(dNome);
+      container.prepend(dMail);
+      container.prepend(dTel);
+      state.camposJaOrdenados = true;
+      log("🔀 Campos reordenados: Tel → Email → Nome");
+    }
+  }
+
+  function detectarDDI() {
+    var el;
+
+    el = document.querySelector('input[name="phonecode"]');
+    if (el && el.value && el.value.charAt(0) === "+") return el.value.trim();
+
+    el = document.querySelector(".iti__selected-dial-code");
+    if (el && el.textContent && el.textContent.charAt(0) === "+")
+      return el.textContent.trim();
+
+    el = document.querySelector(".iti__selected-flag");
+    if (el) {
+      var title = el.getAttribute("title") || "";
+      var match = title.match(/\+\d+/);
+      if (match) return match[0];
+    }
+
+    el = document.querySelector(".phone-code, span.phone-code");
+    if (el && el.textContent && el.textContent.trim().charAt(0) === "+")
+      return el.textContent.trim();
+
+    return detectarDDIPorDominio();
+  }
+
+  function detectarDDIPorDominio() {
+    var host = window.location.hostname.toLowerCase();
+    var path = window.location.pathname.toLowerCase();
+    if (host.indexOf(".br") !== -1 || path.indexOf("/br") !== -1) return "+55";
+    if (host.indexOf(".mx") !== -1 || path.indexOf("/mx") !== -1) return "+52";
+    if (host.indexOf(".ar") !== -1 || path.indexOf("/ar") !== -1) return "+54";
+    if (host.indexOf(".co") !== -1 || path.indexOf("/co") !== -1) return "+57";
+    if (host.indexOf(".cl") !== -1 || path.indexOf("/cl") !== -1) return "+56";
+    if (host.indexOf(".pe") !== -1 || path.indexOf("/pe") !== -1) return "+51";
+    if (host.indexOf(".uk") !== -1) return "+44";
+    if (host.indexOf("mycartpanda.com") !== -1) return "+55";
+    return "+1";
+  }
+
+  function capturarProduto() {
+    var el = document.querySelector(".prdct-name h5");
+    return el ? el.textContent.trim() : null;
+  }
+
+  function capturarSKU() {
+    try {
+      var raw = localStorage.getItem("cartData");
+      if (raw) {
+        var cart = JSON.parse(raw);
+        var item = cart.line_items && cart.line_items[0];
+        if (item) {
+          var sku = item.sku || item.product_id || item.variant_id;
+          if (sku) return String(sku);
+        }
+      }
+    } catch (e) {}
+
+    try {
+      if (window.cartpandaData && window.cartpandaData.product) {
+        var sku2 =
+          window.cartpandaData.product.sku || window.cartpandaData.product.id;
+        if (sku2) return String(sku2);
+      }
+    } catch (e) {}
+
+    var input = document.querySelector(
+      'input[name="sku"], input[name="product_id"]'
+    );
+    if (input && input.value) return String(input.value);
+
+    var params = new URLSearchParams(window.location.search);
+    return params.get("sku") || params.get("product_id") || null;
+  }
+
+  var SELETORES = {
+    celular: '#phone-number, input[name="phoneNumber"], input[type="tel"]',
+    email: 'input[name="email"], input[type="email"]',
+    nome: 'input[name="fullName"], input[name="name"], #full-name',
+  };
+
+  function onCampoAtualizado(campo, valor) {
+    if (!valor || valor === cliente[campo]) return;
+    cliente[campo] = valor;
+    state.dadosPendentes = true;
+    log("📝 " + campo + ": " + valor);
+
+    if (campo === "celular") {
+      cliente.ddi = detectarDDI();
+    }
+
+    resetarInatividade();
+  }
+
+  function hookarCampos() {
+    for (var campo in SELETORES) {
+      var seletor = SELETORES[campo];
+      var el = document.querySelector(seletor);
+      if (!el) continue;
+
+      var elKey = el.id || el.name || campo;
+      if (state.camposHookados[elKey]) continue;
+      state.camposHookados[elKey] = true;
+
+      log("🔗 Hookado: " + campo + " (" + elKey + ")");
+
+      (function (c, element) {
+        element.addEventListener("input", function () {
+          onCampoAtualizado(c, this.value.trim());
+        });
+        element.addEventListener("change", function () {
+          onCampoAtualizado(c, this.value.trim());
+        });
+        element.addEventListener("blur", function () {
+          resetarInatividade();
+        });
+        element.addEventListener("focus", function () {
+          resetarInatividade();
+        });
+      })(campo, el);
+    }
+  }
+
+  function observarLocalStorage() {
+    if (window._abObserverLS) return;
+    window._abObserverLS = true;
+
+    var _setItem = localStorage.setItem;
+    localStorage.setItem = function (key, value) {
+      _setItem.apply(this, arguments);
+      if (key === "cartData" && !cliente.sku) {
+        try {
+          var cart = JSON.parse(value);
+          var item = cart.line_items && cart.line_items[0];
+          if (item) {
+            var sku = item.sku || item.product_id || item.variant_id;
+            if (sku) {
+              cliente.sku = String(sku);
+              log("📦 SKU (localStorage): " + sku);
+            }
+          }
+        } catch (e) {}
+      }
+    };
+  }
+
+  function dadosSuficientes() {
+    var tel = (cliente.celular || "").replace(/\D/g, "");
+    if (tel.length >= CONFIG.MIN_DIGITOS_TEL) return true;
+    if (
+      cliente.email &&
+      cliente.email.indexOf("@") !== -1 &&
+      cliente.email.indexOf(".") !== -1
+    )
+      return true;
+    return false;
+  }
+
+  function atualizarDadosCliente() {
+    if (!cliente.ddi || cliente.ddi.charAt(0) !== "+") {
+      cliente.ddi = detectarDDI();
+    }
+    if (!cliente.sku) cliente.sku = capturarSKU();
+    if (!cliente.produto_nome) cliente.produto_nome = capturarProduto();
+  }
+
+  function montarPayload(status, gatilho) {
+    atualizarDadosCliente();
+    var numTel = (cliente.celular || "").replace(/\D/g, "");
+
+    return {
+      session_id: cliente.session_id,
+      nome: cliente.nome || null,
+      email: cliente.email || null,
+      celular: numTel || null,
+      ddi: cliente.ddi,
+      url_origem: cliente.url_origem,
+      produto_nome: cliente.produto_nome || null,
+      shop_id: cliente.shop_id,
+      sku: cliente.sku || null,
+      status: status,
+      gatilho: gatilho,
+      dispositivo: isMobile ? "mobile" : "desktop",
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  function getWebhookUrl(status) {
+    if (status === "confirmado") return CONFIG.WEBHOOK_IMEDIATO;
+    return CONFIG.WEBHOOK_PENDENTE;
+  }
+
+  function enviarUrgente(url, json) {
+    try {
+      fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: json,
+        keepalive: true,
+      });
+      log("✅ fetch keepalive → " + url.split("/").pop());
+      return true;
+    } catch (e) {
+      log("⚠️ fetch keepalive falhou");
+    }
+
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", url, false);
+      xhr.setRequestHeader("Content-Type", "application/json");
+      xhr.send(json);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        log("✅ XHR síncrono: " + xhr.status);
+        return true;
+      }
+    } catch (e) {
+      log("⚠️ XHR síncrono falhou");
+    }
+
+    if (navigator.sendBeacon) {
+      var blob = new Blob([json], { type: "application/json" });
+      var ok = navigator.sendBeacon(url, blob);
+      if (ok) {
+        log("✅ sendBeacon (fallback)");
+        return true;
+      }
+    }
+
+    log("❌ Falha total");
+    return false;
+  }
+
+  function enviarNormal(url, json) {
+    fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: json,
+    })
+      .then(function (res) {
+        if (res.ok) log("✅ Enviado → " + url.split("/").pop());
+        else log("❌ Erro: " + res.status);
+      })
+      .catch(function (err) {
+        log("❌ Erro fetch", err);
+      });
+  }
+
+  function enviarSupabase(payload, urgente) {
+    var numTel = (payload.celular || "").replace(/\D/g, "");
+    var conflito =
+      numTel.length >= CONFIG.MIN_DIGITOS_TEL
+        ? CONFIG.COLUNA_CONFLITO_TEL
+        : CONFIG.COLUNA_CONFLITO_EMAIL;
+    var url =
+      CONFIG.SUPABASE_URL +
+      "/rest/v1/" +
+      CONFIG.TABELA +
+      "?on_conflict=" +
+      conflito;
+    var headers = {
+      apikey: CONFIG.SUPABASE_KEY,
+      Authorization: "Bearer " + CONFIG.SUPABASE_KEY,
+      "Content-Type": "application/json",
+      Prefer: "resolution=merge-duplicates",
+    };
+    var json = JSON.stringify(payload);
+
+    if (urgente) {
+      try {
+        var xhr = new XMLHttpRequest();
+        xhr.open("POST", url, false);
+        for (var h in headers) xhr.setRequestHeader(h, headers[h]);
+        xhr.send(json);
+      } catch (e) {
+        fetch(url, {
+          method: "POST",
+          headers: headers,
+          body: json,
+          keepalive: true,
+        }).catch(function () {});
+      }
+    } else {
+      fetch(url, {
+        method: "POST",
+        headers: headers,
+        body: json,
+      }).catch(function () {});
+    }
+  }
+
+  function enviar(status, gatilho, urgente) {
+    if (status === "cancelado") {
+      if (!state.pendenteEnviado) {
+        log("⏭️ Nenhum pendente pra cancelar");
+        return;
+      }
+    }
+
+    if (status !== "cancelado") {
+      if (!state.dadosPendentes || !dadosSuficientes()) {
+        log("⏭️ Sem dados para: " + gatilho);
+        return;
+      }
+    }
+
+    if (CONFIG.MODO === "supabase") {
+      if (status !== "confirmado") {
+        if (status === "pendente") state.pendenteEnviado = true;
+        if (status === "cancelado") state.pendenteEnviado = false;
+        return;
+      }
+
+      var payloadSupa = {
+        nome: cliente.nome || null,
+        email: cliente.email || null,
+        celular: (cliente.celular || "").replace(/\D/g, "") || null,
+        ddi: cliente.ddi,
+        url_origem: cliente.url_origem,
+        produto_nome: cliente.produto_nome || null,
+        shop_id: cliente.shop_id,
+        sku: cliente.sku || null,
+      };
+
+      log("📤 [CONFIRMADO → SUPABASE] " + gatilho, payloadSupa);
+      enviarSupabase(payloadSupa, urgente);
+      state.dadosPendentes = false;
+      state.pendenteEnviado = false;
+    } else {
+      var payload = montarPayload(status, gatilho);
+      var json = JSON.stringify(payload);
+      var webhookUrl = getWebhookUrl(status);
+
+      if (status === "confirmado") {
+        if (json === state.ultimoEnvioImediato) {
+          log("🔄 Duplicado (imediato)");
+          return;
+        }
+      } else {
+        if (json === state.ultimoEnvioPendente) {
+          log("🔄 Duplicado (pendente)");
+          return;
+        }
+      }
+
+      log(
+        "📤 [" +
+          status.toUpperCase() +
+          "] " +
+          gatilho +
+          " → " +
+          webhookUrl.split("/").pop() +
+          (urgente ? " ⚡" : ""),
+        payload
+      );
+
+      if (urgente) {
+        enviarUrgente(webhookUrl, json);
+      } else {
+        enviarNormal(webhookUrl, json);
+      }
+
+      if (status === "confirmado") {
+        state.ultimoEnvioImediato = json;
+        state.dadosPendentes = false;
+        state.pendenteEnviado = false;
+      } else if (status === "pendente") {
+        state.ultimoEnvioPendente = json;
+        state.pendenteEnviado = true;
+      } else if (status === "cancelado") {
+        state.ultimoEnvioPendente = json;
+        state.pendenteEnviado = false;
+      }
+    }
+  }
+
+  function resetarInatividade() {
+    if (state.timeoutInatividade) {
+      clearTimeout(state.timeoutInatividade);
+      state.timeoutInatividade = null;
+    }
+    if (!state.dadosPendentes) return;
+
+    state.timeoutInatividade = setTimeout(function () {
+      log("😴 Inatividade " + CONFIG.DELAY_INATIVIDADE / 60000 + " min");
+      enviar("confirmado", "inatividade", false);
+    }, CONFIG.DELAY_INATIVIDADE);
+  }
+
+  [
+    "mousedown",
+    "mousemove",
+    "keydown",
+    "keyup",
+    "scroll",
+    "touchstart",
+    "touchmove",
+    "touchend",
+    "click",
+    "focusin",
+    "focusout",
+  ].forEach(function (evt) {
+    document.addEventListener(
+      evt,
+      function () {
+        if (state.dadosPendentes) resetarInatividade();
+      },
+      { passive: true, capture: true }
+    );
+  });
+
+  document.addEventListener(
+    "visibilitychange",
+    function () {
+      if (document.hidden) {
+        log("👋 Saiu da página (visibilitychange)");
+        enviar("pendente", "saida-pagina", true);
+      } else {
+        log("🔙 Voltou pra página");
+        enviar("cancelado", "retorno-pagina", false);
+        resetarInatividade();
+      }
+    },
+    { capture: true }
+  );
+
+  window.addEventListener("beforeunload", function () {
+    if (isMobile) {
+      log("🚪 beforeunload (mobile → pendente)");
+      enviar("pendente", "beforeunload", true);
+    } else {
+      log("🚪 beforeunload (desktop → CONFIRMADO)");
+      enviar("confirmado", "fechar-aba", true);
+    }
+  });
+
+  window.addEventListener("pagehide", function () {
+    if (isMobile) {
+      log("🚪 pagehide (mobile → pendente)");
+      enviar("pendente", "pagehide", true);
+    } else {
+      log("🚪 pagehide (desktop → CONFIRMADO)");
+      enviar("confirmado", "fechar-aba", true);
+    }
+  });
+
+  try {
+    history.pushState({ ab: true }, "");
+    window.addEventListener("popstate", function (e) {
+      if (e.state && e.state.ab) return;
+      log("⬅️ Botão voltar");
+      enviar("confirmado", "botao-voltar", true);
+    });
+  } catch (e) {
+    log("⚠️ popstate não disponível");
+  }
+
+  function init() {
+    cliente.ddi = detectarDDI();
+    cliente.produto_nome = capturarProduto();
+    cliente.sku = capturarSKU();
+
+    reordenarCampos();
+    hookarCampos();
+    observarLocalStorage();
+
+    var tentativas = 0;
+    var polling = setInterval(function () {
+      reordenarCampos();
+      hookarCampos();
+      tentativas++;
+      var total = Object.keys(state.camposHookados).length;
+      if ((tentativas >= 150 && total >= 3) || tentativas >= 300) {
+        clearInterval(polling);
+        log("✅ Polling encerrado (" + total + " campos)");
+      }
+    }, 200);
+
+    log("═══════════════════════════════════════════");
+    log("🎯 ABANDONO v2.4 — DESKTOP FECHAR = IMEDIATO");
+    log("🆔 Session: " + cliente.session_id);
+    log("📱 " + (isMobile ? "MOBILE" : "DESKTOP"));
+    log("⚙️ Shop: " + CONFIG.SHOP_ID);
+    log("🔗 URL: " + cliente.url_origem);
+    log("📞 DDI: " + (cliente.ddi || "detectando..."));
+    log("📦 SKU: " + (cliente.sku || "detectando..."));
+    log("🛍️ " + (cliente.produto_nome || "detectando..."));
+    log("═══════════════════════════════════════════");
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+</script>
