@@ -1,0 +1,61 @@
+Descrição do Script
+
+Este script implementa um sistema avançado de rastreamento de abandono de checkout para páginas que utilizam a plataforma CartPanda. Ele detecta usuários que começam a preencher o checkout, mas não concluem a compra, capturando suas informações e enviando esses dados automaticamente para um webhook ou banco de dados (Supabase) para posterior recuperação de vendas.
+
+O script monitora em tempo real os campos de telefone, email e nome, capturando as informações conforme o usuário digita. Assim que dados mínimos são detectados (como um número de telefone ou email válido), o sistema começa a acompanhar o comportamento do usuário dentro da página.
+
+==== FUNCIONALIDADES PRINCIPAIS ====
+
+Captura de Dados do Cliente
+
+O script coleta e armazena informações importantes do cliente, incluindo:
+
+* Nome
+* Email
+* Número de telefone
+* Código de país (DDI) detectado automaticamente
+* Nome do produto selecionado
+* SKU do produto
+* URL de origem do checkout
+* Identificador único de sessão (UUID)
+
+Detecção de Abandono de Checkout
+
+O sistema detecta possíveis abandonos de checkout através de diferentes comportamentos do usuário, como:
+
+* Trocar de aba no navegador
+* Fechar a página ou aba
+* Clicar no botão voltar do navegador
+* Permanecer inativo por um determinado período
+* Sair da página ou do aplicativo em dispositivos móveis
+
+Classificação do Status de Abandono
+
+Para entender melhor a intenção do usuário, o script classifica o abandono em diferentes estados:
+
+* Pendente → quando o usuário sai temporariamente da página
+* Cancelado → quando o usuário retorna ao checkout
+* Confirmado → quando o abandono é considerado definitivo (por exemplo fechar a aba, clicar no botão voltar ou permanecer inativo por muito tempo)
+
+Envio Automático de Dados
+
+Os dados capturados são enviados automaticamente para sistemas externos através de:
+
+* Webhooks → permitindo integração com CRM, automações de marketing ou fluxos de recuperação de vendas
+* Supabase (opcional) → onde os dados podem ser armazenados em um banco de dados com controle de duplicidade baseado em telefone ou email
+
+Prevenção de Dados Duplicados
+
+O script possui um controle interno de estado que evita envios duplicados, garantindo que o mesmo evento não seja enviado múltiplas vezes.
+
+Melhorias na Interface do Checkout
+
+Além do rastreamento de abandono, o script também melhora a interface do checkout através de:
+
+* Reordenação automática dos campos do formulário → Telefone → Email → Nome
+* Ajustes de layout via CSS
+* Detecção automática do código de país (DDI) com base na interface ou no domínio do site
+
+==== OBJETIVO ====
+
+O principal objetivo deste script é maximizar a recuperação de vendas perdidas, capturando leads que abandonaram o processo de checkout e enviando esses dados para fluxos de remarketing, como campanhas de WhatsApp, email, SMS ou sistemas de CRM. Isso permite que as empresas reengajem potenciais clientes e aumentem suas taxas de conversão.
